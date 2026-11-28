@@ -3938,7 +3938,7 @@ sealed class Canvas
         if (active || updater.Ready is not { } ready) return;
         if (updater.Install() is string why)
         {
-            Tell($"Couldn't install Expanse {ready.release.Version}", $"{why}\n\nIts page on GitHub is open instead.");
+            Tell($"Couldn't install Expanse {ready.release.Version}", why);
             return;
         }
         try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false }); }
