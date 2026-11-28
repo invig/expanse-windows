@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UpdaterTests</AssemblyName>
+    <!-- Same version a development tree reports, so a 9.9.9 release is newer. -->
+    <Version>0.1.3</Version>
+    <InformationalVersion>0.1.3</InformationalVersion>
+    <Description>Tests for the self-updater install path. They fail while a staged update can be swapped after it was checked.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Release builds are the ones that update themselves. -->
+    <AssemblyMetadata Include="ExpanseRelease" Value="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="race-trace.c" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Expanse\Updater.cs" Link="Updater.cs" />
+    <Compile Include="..\Expanse\Log.cs" Link="Log.cs" />
+  </ItemGroup>
+</Project>
