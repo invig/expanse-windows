@@ -42,6 +42,9 @@ sealed class Updater(Action<Action> post)
 
     /// Downloaded and checked, waiting to be installed: the release and its Expanse.exe.
     public (Release release, string exe)? Ready { get; private set; }
+    /// The SHA-256 of the Expanse.exe that was checked. The file sits in the user's temp folder,
+    /// which anything running as the user can write, so Install takes only these bytes.
+    string? readySha256;
     /// Called on the UI thread when an update has been downloaded and checked.
     public Action<Release>? OnReady { get; set; }
     /// For testing (`update-source URL`): somewhere else to ask for the latest release, any host.
@@ -78,21 +81,22 @@ sealed class Updater(Action<Action> post)
             return;
         }
         checking = true;
-        var (source, have) = (Source, Ready);
+        var (source, have) = (Source, Ready is { } r && readySha256 is string d ? (r.release, r.exe, d) : ((Release, string, string)?)null);
         Task.Run(async () =>
         {
-            (Outcome outcome, string text, Release? release, string? exe) result;
+            (Outcome outcome, string text, Release? release, string? exe, string? sha256) result;
             try { result = await Fetch(source, have); }
-            catch (Exception e) { result = (Outcome.Failed, e.Message, null, null); }
+            catch (Exception e) { result = (Outcome.Failed, e.Message, null, null, null); }
             post(() =>
             {
                 checking = false;
-                var (outcome, text, release, exe) = result;
+                var (outcome, text, release, exe, sha256) = result;
                 Log.Info($"update check: {outcome} ({text})");
-                if (outcome == Outcome.Ready && release != null && exe != null)
+                if (outcome == Outcome.Ready && release != null && exe != null && sha256 != null)
                 {
                     bool fresh = Ready?.exe != exe;
                     Ready = (release, exe);
+                    readySha256 = sha256;
                     if (fresh) OnReady?.Invoke(release);
                 }
                 done?.Invoke(outcome, text);
@@ -100,26 +104,27 @@ sealed class Updater(Action<Action> post)
         });
     }
 
-    async Task<(Outcome, string, Release?, string?)> Fetch(Uri? source, (Release release, string exe)? have)
+    async Task<(Outcome, string, Release?, string?, string?)> Fetch(Uri? source, (Release release, string exe, string sha256)? have)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, source ?? LatestUrl);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await http.SendAsync(request);
         // GitHub says 404 until there's a release (and while the repo is private).
         if (response.StatusCode == HttpStatusCode.NotFound)
-            return (Outcome.Failed, "GitHub has no release of Expanse for Windows yet.", null, null);
+            return (Outcome.Failed, "GitHub has no release of Expanse for Windows yet.", null, null, null);
         if (!response.IsSuccessStatusCode)
-            return (Outcome.Failed, $"GitHub answered {(int)response.StatusCode} {response.ReasonPhrase}.", null, null);
+            return (Outcome.Failed, $"GitHub answered {(int)response.StatusCode} {response.ReasonPhrase}.", null, null, null);
         if (Parse(await response.Content.ReadAsStringAsync(), anyHost: source != null) is not Release release)
-            return (Outcome.Failed, "GitHub didn't say which release is the latest.", null, null);
+            return (Outcome.Failed, "GitHub didn't say which release is the latest.", null, null, null);
         if (!IsNewer(release.Version, CurrentVersion))
-            return (Outcome.UpToDate, $"Expanse {CurrentVersion} is the latest version.", release, null);
-        // Already downloaded and waiting (a newer one since means downloading that).
+            return (Outcome.UpToDate, $"Expanse {CurrentVersion} is the latest version.", release, null, null);
+        // Already downloaded and waiting (a newer one since means downloading that). Install
+        // still takes only the bytes that were checked.
         if (have is { } h && h.release.Version == release.Version && File.Exists(h.exe))
-            return (Outcome.Ready, $"Expanse {release.Version} is ready to install.", h.release, h.exe);
-        return await Download(release) is string exe
-            ? (Outcome.Ready, $"Expanse {release.Version} is ready to install.", release, exe)
-            : (Outcome.Failed, $"Couldn't download Expanse {release.Version}. Try again later, or download it from GitHub.", release, null);
+            return (Outcome.Ready, $"Expanse {release.Version} is ready to install.", h.release, h.exe, h.sha256);
+        return await Download(release) is (string exe, string sha256)
+            ? (Outcome.Ready, $"Expanse {release.Version} is ready to install.", release, exe, sha256)
+            : (Outcome.Failed, $"Couldn't download Expanse {release.Version}. Try again later, or download it from GitHub.", release, null, null);
     }
 
     /// The latest release's version and the zip for this PC, from GitHub's answer.
@@ -169,8 +174,9 @@ sealed class Updater(Action<Action> post)
     /// unpacked: the exe is only checked once it is.
     const long MaxDownload = 128L << 20, MaxUnpacked = 256L << 20;
 
-    /// Copies at most `limit` bytes; more than that throws (see Download's catch).
-    static async Task CopyLimited(Stream from, Stream to, long limit, TimeSpan time)
+    /// Copies at most `limit` bytes; more than that throws (see Download's catch). `hash` sees
+    /// exactly the bytes written.
+    static async Task CopyLimited(Stream from, Stream to, long limit, TimeSpan time, IncrementalHash? hash = null)
     {
         using var deadline = new CancellationTokenSource(time);
         var buffer = new byte[1 << 16];
@@ -179,12 +185,20 @@ sealed class Updater(Action<Action> post)
         {
             total += n;
             if (total > limit) throw new InvalidDataException($"more than a release ({total} bytes so far)");
+            hash?.AppendData(buffer, 0, n);
             await to.WriteAsync(buffer.AsMemory(0, n), deadline.Token);
         }
     }
 
-    /// Downloads and unpacks `release`, and hands back its Expanse.exe if it checks out.
-    static async Task<string?> Download(Release release)
+    /// Opened to read, with nothing else let write, rename or delete it while it's open.
+    static FileStream OpenLocked(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+
+    /// Downloads and unpacks `release`, and hands back its Expanse.exe and that file's SHA-256 if
+    /// it checks out. The temp folder is the user's, so each step works on a handle it holds
+    /// rather than opening a path again: what's checked is what's hashed, and Install takes only
+    /// a file with that hash.
+    static async Task<(string exe, string sha256)?> Download(Release release)
     {
         string folder = Path.Combine(Path.GetTempPath(), $"Expanse-update-{Guid.NewGuid():N}");
         string zip = Path.Combine(folder, "update.zip"), exe = Path.Combine(folder, "Expanse.exe");
@@ -192,35 +206,47 @@ sealed class Updater(Action<Action> post)
         try
         {
             Directory.CreateDirectory(folder);
+            await using var file = new FileStream(zip, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16, FileOptions.DeleteOnClose);
             using (var response = await http.GetAsync(release.Zip, HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
                 if (response.Content.Headers.ContentLength > MaxDownload) throw new InvalidDataException("more than a release");
-                await using var file = File.Create(zip);
                 await using var body = await response.Content.ReadAsStreamAsync();
                 await CopyLimited(body, file, MaxDownload, TimeSpan.FromMinutes(30));
             }
             if (release.Sha256 is string expected)
             {
-                string actual;
-                using (var file = File.OpenRead(zip)) actual = Convert.ToHexStringLower(SHA256.HashData(file));
+                file.Position = 0;
+                string actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(file));
                 if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
                 {
                     Log.Info($"update {release.Version}: the download isn't the file GitHub lists (SHA-256 {actual})");
                     return null;
                 }
             }
-            using (var archive = ZipFile.OpenRead(zip))
+            file.Position = 0;
+            string written;
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true))
             {
                 if (archive.GetEntry("Expanse.exe") is not ZipArchiveEntry entry || entry.Length > MaxUnpacked) return null;
                 // A zip can claim one size and unpack to far more: counted as it comes, a minute at most.
-                await using var from = entry.Open();
-                await using var to = File.Create(exe);
-                await CopyLimited(from, to, MaxUnpacked, TimeSpan.FromMinutes(1));
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                await using (var from = entry.Open())
+                await using (var to = new FileStream(exe, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await CopyLimited(from, to, MaxUnpacked, TimeSpan.FromMinutes(1), hash);
+                written = Convert.ToHexStringLower(hash.GetHashAndReset());
             }
-            File.Delete(zip);
-            good = Verify(exe, release.Version);
-            return good ? exe : null;
+            // Held while it's checked, so the file checked is the one with this hash.
+            using (var unpacked = OpenLocked(exe))
+            {
+                if (Convert.ToHexStringLower(await SHA256.HashDataAsync(unpacked)) != written)
+                {
+                    Log.Info($"update {release.Version}: Expanse.exe changed after it was unpacked");
+                    return null;
+                }
+                good = Verify(exe, release.Version);
+            }
+            return good ? (exe, written) : null;
         }
         catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException)
         {
@@ -246,32 +272,60 @@ sealed class Updater(Action<Action> post)
     }
 
     /// Swaps the downloaded Expanse.exe in for this one. Null when it's in place (the caller
-    /// restarts); otherwise why not, with the release open on GitHub instead (where this copy
-    /// can't be replaced: a folder you can't write to).
+    /// restarts); otherwise why not, with the release open on GitHub instead where this copy
+    /// can't be replaced (a folder you can't write to). The waiting file is opened once: the
+    /// bytes copied are the bytes hashed, and they go in only when that's the hash Download
+    /// checked. Anything running as the user could have changed the file since then.
     public string? Install()
     {
         if (Ready is not { } ready) return "There's no update waiting.";
         string current = Environment.ProcessPath!;
         string folder = Path.GetDirectoryName(current)!;
         string staged = Path.Combine(folder, "Expanse.update.exe"), old = Path.Combine(folder, "Expanse.old.exe");
+        bool same;
         try
         {
-            File.Copy(ready.exe, staged, overwrite: true);
-            File.Delete(old);
-            File.Move(current, old);
-            try { File.Move(staged, current); }
-            catch { File.Move(old, current); throw; }
+            using (var source = OpenLocked(ready.exe))
+            using (var to = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                var buffer = new byte[1 << 16];
+                for (int n; (n = source.Read(buffer)) > 0;)
+                {
+                    hash.AppendData(buffer, 0, n);
+                    to.Write(buffer, 0, n);
+                }
+                same = readySha256 != null && Convert.ToHexStringLower(hash.GetHashAndReset()) == readySha256;
+                // Off Windows, executable is a mode bit, which File.Copy would have carried over.
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(to.SafeFileHandle, File.GetUnixFileMode(source.SafeFileHandle));
+            }
+            if (same)
+            {
+                File.Delete(old);
+                File.Move(current, old);
+                try { File.Move(staged, current); }
+                catch { File.Move(old, current); throw; }
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Info($"update install failed: {e.Message}");
             try { File.Delete(staged); } catch (Exception) { }
             Open(ready.release.Page);
-            return e.Message;
+            return $"{e.Message}\n\nIts page on GitHub is open instead.";
+        }
+        if (!same)
+        {
+            Log.Info($"update {ready.release.Version}: Expanse.exe changed after it was checked; not installed");
+            try { File.Delete(staged); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            Ready = null;
+            readySha256 = null;
+            return "The downloaded update changed after it was checked, so it wasn't installed. Check for updates to download it again.";
         }
         Log.Info($"installed {ready.release.Version}; restarting");
         TryDelete(Path.GetDirectoryName(ready.exe)!);
         Ready = null;
+        readySha256 = null;
         return null;
     }
 
