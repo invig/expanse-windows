@@ -1,0 +1,15 @@
+<Project>
+  <!-- This directory's props are the ones MSBuild finds first, so the suite runs on the
+       machine that executes it. The product project keeps the Windows target. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB1054;CS0649</NoWarn>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
+</Project>
