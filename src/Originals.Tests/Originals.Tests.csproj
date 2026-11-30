@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>OriginalsTests</AssemblyName>
+    <!-- The product targets net10.0-windows / win-arm64. These tests compile the recovery
+         sources and run them on the host that executes `dotnet run`. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier></RuntimeIdentifier>
+    <GenerateApplicationManifest>false</GenerateApplicationManifest>
+    <ApplicationManifest></ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Expanse\Originals.cs" Link="Product\Originals.cs" />
+    <Compile Include="..\Expanse\Log.cs" Link="Product\Log.cs" />
+    <Compile Include="..\Expanse\CanvasWindow.cs" Link="Product\CanvasWindow.cs" />
+    <Compile Include="..\Expanse\Elevation.cs" Link="Product\Elevation.cs" />
+    <Compile Include="..\Native\Win32.cs" Link="Product\Win32.cs" />
+    <Compile Include="..\Layout\Geometry.cs" Link="Product\Geometry.cs" />
+  </ItemGroup>
+</Project>
