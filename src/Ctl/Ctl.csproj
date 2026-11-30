@@ -3,4 +3,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>expansectl</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
