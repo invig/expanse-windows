@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Pipes;
 using System.Web;
 using Expanse.Native;
 using Microsoft.Win32;
@@ -143,8 +142,12 @@ static class Links
         if (!Allowed(link)) return true;
         try
         {
-            using var pipe = new NamedPipeClientStream(".", CommandServer.PipeName, PipeDirection.InOut);
-            pipe.Connect(3000);
+            using var pipe = CommandPipe.Connect(3000);
+            if (pipe == null)
+            {
+                Log.Info("expanse:// link: Expanse isn't running");
+                return false;
+            }
             using var writer = new StreamWriter(pipe) { AutoFlush = true };
             writer.WriteLine(command);
             new StreamReader(pipe).ReadToEnd();
