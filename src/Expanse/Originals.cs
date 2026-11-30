@@ -9,15 +9,18 @@ namespace Expanse;
 static class Originals
 {
     /// `Maximised`: restored by Expanse to be moved (see CanvasWindow.Maximised), so it's
-    /// maximised again rather than moved back.
-    sealed record Entry(long Hwnd, int X, int Y, string Title, bool Maximised = false);
+    /// maximised again rather than moved back. No title: windows are matched by handle, and the
+    /// file outlives a crash in the user's profile, so it mustn't hold what was on screen.
+    sealed record Entry(long Hwnd, int X, int Y, bool Maximised = false);
 
     static string File => Path.Combine(Log.Folder, "originals.json");
 
-    public static void Save(IEnumerable<CanvasWindow> windows)
+    public static void Save(IEnumerable<CanvasWindow> windows) =>
+        Write(windows.Where(w => w.Original != null)
+            .Select(w => new Entry(w.Hwnd, w.Original!.Value.Left, w.Original.Value.Top, w.RestoredByUs)).ToList());
+
+    static void Write(List<Entry> entries)
     {
-        var entries = windows.Where(w => w.Original != null)
-            .Select(w => new Entry(w.Hwnd, w.Original!.Value.Left, w.Original.Value.Top, w.Title, w.RestoredByUs)).ToList();
         try
         {
             Directory.CreateDirectory(Log.Folder);
@@ -65,8 +68,10 @@ static class Originals
         if (!System.IO.File.Exists(File)) return;
         try
         {
-            var entries = (JsonSerializer.Deserialize<List<Entry>>(System.IO.File.ReadAllText(File)) ?? new())
-                .ToDictionary(e => (nint)e.Hwnd);
+            var list = JsonSerializer.Deserialize<List<Entry>>(System.IO.File.ReadAllText(File)) ?? new();
+            // An earlier version wrote titles too: written again, they're gone.
+            Write(list);
+            var entries = list.ToDictionary(e => (nint)e.Hwnd);
             int n = 0;
             foreach (var w in windows)
             {
