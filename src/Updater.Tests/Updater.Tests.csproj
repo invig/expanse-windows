@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UpdateSwapTests</AssemblyName>
+    <RootNamespace>Expanse</RootNamespace>
+    <Description>Fails while a same-user program can replace the self-updater's new Expanse before it is started.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Expanse\*.cs" Exclude="..\Expanse\Program.cs" />
+    <Compile Include="..\Native\*.cs" />
+    <Compile Include="..\Layout\*.cs" />
+    <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
+    <PackageReference Include="Vortice.DirectComposition" Version="3.8.3" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageReference Include="Vortice.DXGI" Version="3.8.3" />
+    <PackageReference Include="Vortice.Direct2D1" Version="3.8.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="native\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
