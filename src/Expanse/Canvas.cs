@@ -3936,15 +3936,19 @@ sealed class Canvas
     void InstallUpdate()
     {
         if (active || updater.Ready is not { } ready) return;
-        if (updater.Install() is string why)
+        Exception? notStarted = null;
+        if (updater.Install(path =>
+            {
+                try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = false }); }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { notStarted = e; }
+            }) is string why)
         {
             Tell($"Couldn't install Expanse {ready.release.Version}", $"{why}\n\nIts page on GitHub is open instead.");
             return;
         }
-        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false }); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        if (notStarted != null)
         {
-            Log.Info($"couldn't start the new Expanse: {e.Message}");
+            Log.Info($"couldn't start the new Expanse: {notStarted.Message}");
             Tell($"Expanse {ready.release.Version} is installed", "Start Expanse again to use it.");
         }
         HandOver();
