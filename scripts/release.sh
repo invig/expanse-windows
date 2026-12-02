@@ -12,6 +12,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION=${VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Expanse/Expanse.csproj)}
+# The version goes into the command line cmd.exe runs on the VM: only digits and dots, so nothing
+# in it can end that command and start another.
+case $VERSION in
+  '' | *[!0123456789.]* | .* | *. | *..*)
+    echo "Version must be digits and dots (like 0.1.3), not: $VERSION" >&2
+    exit 1
+    ;;
+esac
 OUT="artifacts/release"
 GITHUB_REPO=invig/expanse-windows
 
