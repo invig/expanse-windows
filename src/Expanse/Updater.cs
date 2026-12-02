@@ -183,42 +183,51 @@ sealed class Updater(Action<Action> post)
         }
     }
 
+    /// What a download is unpacked to, beside Expanse.exe: one name per download, so Install never
+    /// moves in one that's still being written or checked.
+    const string StagedPrefix = "Expanse.update";
+
     /// Downloads and unpacks `release`, and hands back its Expanse.exe if it checks out.
+    ///
+    /// The zip stays in memory, and the exe is unpacked beside this Expanse.exe, where Install puts
+    /// it anyway: never under TEMP or TMP, which any program of yours can point at another folder or
+    /// a share on another PC, and which an Expanse run as administrator would then open with that
+    /// account. The exe is created as a new file, so a file or link already at that name isn't
+    /// followed or written through.
     static async Task<string?> Download(Release release)
     {
-        string folder = Path.Combine(Path.GetTempPath(), $"Expanse-update-{Guid.NewGuid():N}");
-        string zip = Path.Combine(folder, "update.zip"), exe = Path.Combine(folder, "Expanse.exe");
-        bool good = false;
+        string folder = Path.GetDirectoryName(Environment.ProcessPath!)!;
+        string exe = Path.Combine(folder, $"{StagedPrefix}-{Guid.NewGuid():N}.exe");
+        bool created = false, good = false;
         try
         {
-            Directory.CreateDirectory(folder);
+            using var zip = new MemoryStream();
             using (var response = await http.GetAsync(release.Zip, HttpCompletionOption.ResponseHeadersRead))
             {
                 response.EnsureSuccessStatusCode();
                 if (response.Content.Headers.ContentLength > MaxDownload) throw new InvalidDataException("more than a release");
-                await using var file = File.Create(zip);
                 await using var body = await response.Content.ReadAsStreamAsync();
-                await CopyLimited(body, file, MaxDownload, TimeSpan.FromMinutes(30));
+                await CopyLimited(body, zip, MaxDownload, TimeSpan.FromMinutes(30));
             }
             if (release.Sha256 is string expected)
             {
-                string actual;
-                using (var file = File.OpenRead(zip)) actual = Convert.ToHexStringLower(SHA256.HashData(file));
+                string actual = Convert.ToHexStringLower(SHA256.HashData(zip.GetBuffer().AsSpan(0, (int)zip.Length)));
                 if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
                 {
                     Log.Info($"update {release.Version}: the download isn't the file GitHub lists (SHA-256 {actual})");
                     return null;
                 }
             }
-            using (var archive = ZipFile.OpenRead(zip))
+            zip.Position = 0;
+            using (var archive = new ZipArchive(zip, ZipArchiveMode.Read, leaveOpen: true))
             {
                 if (archive.GetEntry("Expanse.exe") is not ZipArchiveEntry entry || entry.Length > MaxUnpacked) return null;
                 // A zip can claim one size and unpack to far more: counted as it comes, a minute at most.
                 await using var from = entry.Open();
-                await using var to = File.Create(exe);
+                await using var to = new FileStream(exe, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                created = true;
                 await CopyLimited(from, to, MaxUnpacked, TimeSpan.FromMinutes(1));
             }
-            File.Delete(zip);
             good = Verify(exe, release.Version);
             return good ? exe : null;
         }
@@ -230,7 +239,7 @@ sealed class Updater(Action<Action> post)
         finally
         {
             // Nothing to keep from a download that didn't check out.
-            if (!good) TryDelete(folder);
+            if (created && !good) TryDeleteFile(exe);
         }
     }
 
@@ -252,35 +261,35 @@ sealed class Updater(Action<Action> post)
     {
         if (Ready is not { } ready) return "There's no update waiting.";
         string current = Environment.ProcessPath!;
-        string folder = Path.GetDirectoryName(current)!;
-        string staged = Path.Combine(folder, "Expanse.update.exe"), old = Path.Combine(folder, "Expanse.old.exe");
+        string old = Path.Combine(Path.GetDirectoryName(current)!, "Expanse.old.exe");
         try
         {
-            File.Copy(ready.exe, staged, overwrite: true);
             File.Delete(old);
             File.Move(current, old);
-            try { File.Move(staged, current); }
+            try { File.Move(ready.exe, current); }
             catch { File.Move(old, current); throw; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Info($"update install failed: {e.Message}");
-            try { File.Delete(staged); } catch (Exception) { }
             Open(ready.release.Page);
             return e.Message;
         }
         Log.Info($"installed {ready.release.Version}; restarting");
-        TryDelete(Path.GetDirectoryName(ready.exe)!);
         Ready = null;
         return null;
     }
 
-    /// What an update leaves beside Expanse.exe: the copy it replaced, still running then. That
-    /// one may take a moment to finish exiting after handing over.
+    /// What an update leaves beside Expanse.exe: the copy it replaced, still running then, and a
+    /// download that wasn't installed. The old copy may take a moment to finish exiting after
+    /// handing over.
     public static void CleanUp()
     {
         string folder = Path.GetDirectoryName(Environment.ProcessPath!)!;
-        foreach (var path in new[] { "Expanse.old.exe", "Expanse.update.exe" }.Select(n => Path.Combine(folder, n)).Where(File.Exists))
+        List<string> leftovers = [Path.Combine(folder, "Expanse.old.exe")];
+        try { leftovers.AddRange(Directory.EnumerateFiles(folder, $"{StagedPrefix}*.exe")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        foreach (var path in leftovers.Where(File.Exists))
             Task.Run(async () =>
             {
                 for (int i = 0; i < 20 && File.Exists(path); i++)
@@ -291,9 +300,9 @@ sealed class Updater(Action<Action> post)
             });
     }
 
-    static void TryDelete(string folder)
+    static void TryDeleteFile(string path)
     {
-        try { Directory.Delete(folder, recursive: true); }
+        try { File.Delete(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
