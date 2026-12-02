@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>UpdaterTests</AssemblyName>
+    <RootNamespace>Expanse</RootNamespace>
+    <!-- The product targets Windows, but this harness runs the updater's own source on the host. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationManifest></ApplicationManifest>
+    <Version>0.1.3</Version>
+    <!-- Same switch scripts/release.sh passes: Check() only downloads from a release build. -->
+    <ExpanseRelease>true</ExpanseRelease>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ExpanseRelease" Value="true" />
+    <Compile Include="..\Expanse\Updater.cs" Link="Updater.cs" />
+    <Compile Include="..\Expanse\Log.cs" Link="Log.cs" />
+  </ItemGroup>
+</Project>
