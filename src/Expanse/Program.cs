@@ -2,15 +2,32 @@ using Expanse;
 using Expanse.Native;
 using static Expanse.Native.User32;
 
-if (args.Contains("--restore"))
+// Any web page can start Expanse through an expanse:// link, and a quote in one splits off
+// arguments of its own (see Links.Register): so only these whole command lines do anything.
+string pictureKind = "shared";
+string? link = null;
+switch (args)
 {
-    Originals.RestoreFromFile();
-    return 0;
+    case []:
+        break;
+    case ["--restore"]:
+        Originals.RestoreFromFile();
+        return 0;
+    // --pictures dwm: DWM thumbnails instead of shared visuals (which fall back to them anyway).
+    case ["--pictures", "dwm" or "shared"]:
+        pictureKind = args[1];
+        break;
+    case [var l, Links.LinkEnd] when Links.IsPlainLink(l):
+        link = l;
+        break;
+    default:
+        Log.Info($"command line not understood ({args.Length} arguments): nothing done");
+        return 1;
 }
 
 Log.ToFile = Settings.Load().DetailedLogging;
 // An expanse:// link: handed to the running Expanse, which does it. This one goes again.
-if (args.FirstOrDefault(a => a.StartsWith(Links.Scheme + ":", StringComparison.OrdinalIgnoreCase)) is string link)
+if (link != null)
     return Links.Forward(link) ? 0 : 1;
 using var mutex = new Mutex(true, @"Local\Expanse", out bool first);
 if (!first)
@@ -37,10 +54,6 @@ if (Settings.Load().RunAsAdmin && !Elevation.IsElevated)
 // Handed over (see Canvas.HandOver): the windows are where the last run left them on purpose.
 // Otherwise anything in originals.json is from a crash, and those windows go back.
 if (LayoutStore.Load()?.HandOver != true) Originals.RestoreFromFile();
-
-// --pictures dwm: DWM thumbnails instead of shared visuals (which fall back to them anyway).
-int kindAt = Array.IndexOf(args, "--pictures");
-string pictureKind = kindAt >= 0 && kindAt + 1 < args.Length ? args[kindAt + 1] : "shared";
 
 var overlay = new Overlay();
 var canvas = new Canvas(overlay, pictureKind);
