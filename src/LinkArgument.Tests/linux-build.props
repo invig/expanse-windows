@@ -1,0 +1,19 @@
+<Project>
+  <!-- Builds the product so these tests can launch it. Not used by the product itself. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <UseArtifactsOutput>false</UseArtifactsOutput>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB1054;CS0649</NoWarn>
+    <BaseOutputPath>/tmp/expanse-link-tests/out/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>/tmp/expanse-link-tests/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <RuntimeIdentifier></RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationManifest></ApplicationManifest>
+  </PropertyGroup>
+</Project>
