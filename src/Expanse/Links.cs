@@ -19,10 +19,17 @@ static class Links
 {
     public const string Scheme = "expanse";
 
+    /// Last on the registered command line, after the link. Windows pastes a link in as it is, and
+    /// a quote in it ends the quoted "%1", so whatever follows becomes arguments of its own: those
+    /// land before this, and a link is taken only as exactly the link and then this.
+    public const string LinkEnd = "expanse-link-end";
+
+    const string CommandArguments = "\" \"%1\" " + LinkEnd;
+
     /// The scheme points at this Expanse (written only when it doesn't already).
     public static void Register()
     {
-        string command = $"\"{Environment.ProcessPath}\" \"%1\"";
+        string command = "\"" + Environment.ProcessPath + CommandArguments;
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{Scheme}");
@@ -35,6 +42,11 @@ static class Links
         }
         catch (Exception e) { Log.Info($"expanse:// links: couldn't register ({e.Message})"); }
     }
+
+    /// An expanse: link as the registered command hands one over: nothing in it that could have
+    /// ended or escaped the quotes around it.
+    public static bool IsPlainLink(string arg) =>
+        arg.StartsWith(Scheme + ":", StringComparison.OrdinalIgnoreCase) && arg.IndexOfAny(['"', '\\']) < 0;
 
     /// The pipe command a link stands for, or null if it isn't one Expanse knows.
     public static string? Command(string link)
